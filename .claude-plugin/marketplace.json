@@ -1,0 +1,6 @@
+{
+  "name": "foreman-suite",
+  "owner": { "name": "JJ" },
+  "description": "Foreman takes one person from an idea to a working product.",
+  "plugins": [ { "name": "foreman", "source": "./foreman", "description": "Takes one person from an idea to a working product." } ]
+}

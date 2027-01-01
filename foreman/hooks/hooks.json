@@ -1,0 +1,14 @@
+{
+  "description": "Foreman's automatic checks. They act only in projects set up with Foreman.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/foreman.mjs", "hook-session"], "timeout": 20 } ] }
+    ],
+    "SubagentStop": [
+      { "matcher": "^foreman:(builder|reviewer)$",
+        "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/foreman.mjs", "hook-stop"], "timeout": 120 } ] },
+      { "matcher": "^foreman:selftest$",
+        "hooks": [ { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/foreman.mjs", "hook-selftest"], "timeout": 20 } ] }
+    ]
+  }
+}
