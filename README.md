@@ -34,3 +34,7 @@ Building runs several agents, so a large project uses a lot of your Claude usage
 > Run `claude plugin marketplace update foreman-suite` and then `claude plugin update foreman@foreman-suite`.
 
 More detail is in [foreman/README.md](foreman/README.md).
+
+## License
+
+Free for anyone to use in any way. See [LICENSE](LICENSE).
