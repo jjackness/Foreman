@@ -179,7 +179,7 @@ function checkDocs() {
       else if (t.endsWith('/')) for (const c of files) if (path.posix.dirname(c) + '/' === t) queue.push(c);
     }
   }
-  for (const f of files) if (!seen.has(f) && !f.startsWith('docs/plan/')) bad.push(`${f} cannot be reached by following links from CLAUDE.md.`);
+  for (const f of files) if (!seen.has(f) && !f.startsWith('docs/plan/') && f !== 'docs/migration.md') bad.push(`${f} cannot be reached by following links from CLAUDE.md.`);
   const dirs = new Set(files.filter((f) => /^docs\/(features|shared)\/[^/]+\//.test(f)).map((f) => path.posix.dirname(f)));
   for (const d of dirs) if (!exists(`${d}/index.md`)) bad.push(`${d}/ has no index.md.`);
   for (const f of files) if (/^\s*(?:[-*#|]\s*)?.*\{[A-Z][^{}\n]{2,}\}/m.test(stripCode(read(f)).replace(/`[^`\n]*`/g, '')) && !f.startsWith('docs/plan/')) bad.push(`${f} still has unfilled template text in {braces}.`);
@@ -497,6 +497,115 @@ function sessionFix() {
   console.log('Sent back. The next builder will work from "Findings" and "Next action".');
 }
 
+// ---------- small fixes, outside a plan ----------
+function fixStart(name, goal) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name || '')) fail('Give the fix a short name in lowercase with dashes: foreman fix start <name> "<goal>"');
+  const s = status(), r = roadmap(), from = currentBranch();
+  if (s.handoff || r?.list?.some((x) => x.status === 'In progress')) fail('Other work is in progress. Finish it first, or give this to the project manager.');
+  if (r) onMain(r);
+  if (/^(build|fix)\//.test(from) || from === 'HEAD') fail(`Start from the main line, not from "${from}".`);
+  if (branchExists(`fix/${name}`)) fail(`The branch fix/${name} already exists.`);
+  git(['checkout', '-q', '-b', `fix/${name}`]);
+  const note = { State: 'Ready to build', Branch: `fix/${name}`, 'Return to': from, 'Starting commit': 'none', Goal: goal || name.replace(/-/g, ' '), Done: 'none', Remaining: 'everything', 'Tests passed': 'none', 'Already failing': 'none', 'Newly failing': 'none', 'Not run': 'none', 'Tests removed or skipped': 'none', 'Review result': 'none', Findings: 'none', 'Partial work': 'none', 'New ideas': 'none', Question: 'none', 'Next action': 'find the cause' };
+  const t = read('docs/status.md').replace(/^Handoff:.*$/m, 'Handoff: below').trimEnd();
+  fs.writeFileSync(abs('docs/status.md'), `${t}\n\n## Handoff\n\n${Object.entries(note).map(([k, v]) => `${k}: ${v}`).join('\n')}\n`);
+  commitOnly(['docs/status.md'], `Start fix: ${name}`);
+  console.log(`Started on fix/${name}. Next: foreman begin --role build`);
+}
+function fixAccept() {
+  const s = status(), h = s.handoff === 'docs/status.md' && handoff(s.handoff);
+  if (!h || !/^fix\//.test(h.Branch || '')) fail('No fix is in progress.');
+  onBranch(h.Branch);
+  const skip = rest.includes('--no-review'), bad = [];
+  if (skip ? h.State !== 'Ready for review' : h.State !== 'Reviewed' || !/^pass\b/i.test(h['Review result'] || '')) bad.push(skip ? 'The fix is not closed yet.' : 'The fix has not passed a review. For a trivial change only, add --no-review.');
+  bad.push(...checkClose(skip ? 'build' : 'review'));
+  if (bad.length) fail(`Not ready:\n${[...new Set(bad)].map((b) => `- ${b}`).join('\n')}`);
+  const lines = read('docs/status.md').split('\n'), i = lines.findIndex((l) => /^##\s+Handoff\s*$/.test(l));
+  let j = i + 1;
+  while (j < lines.length && !/^##?\s/.test(lines[j])) j++;
+  fs.writeFileSync(abs('docs/status.md'), `${[...lines.slice(0, i), ...lines.slice(j)].join('\n').replace(/^Handoff:.*$/m, 'Handoff: none').trimEnd()}\n`);
+  commitOnly(['docs/status.md'], `Finish ${h.Branch}`);
+  git(['checkout', '-q', h['Return to']]);
+  if (git(['merge', '-q', '--no-ff', '-m', `Accept ${h.Branch}`, h.Branch], { ok: true }) === null) {
+    git(['merge', '--abort'], { ok: true });
+    fail(`${h.Branch} could not be merged into ${h['Return to']} because both changed the same places, or unsaved files are in the way. The work is safe on its branch.`);
+  }
+  console.log(`Accepted and merged into ${h['Return to']} as ${git(['rev-parse', '--short', 'HEAD']).trim()}.`);
+}
+
+// ---------- moving an existing project's docs ----------
+const INV = 'docs/migration.md', RESULTS = ['Todo', 'Moved', 'Covered', 'Outdated', 'Question'];
+const words = (t) => (t.match(/\S+/g) || []).length;
+// Cuts a document into pieces small enough to check one at a time, along its own headings where it has them.
+function pieces(lines, from, to, level, title) {
+  const size = words(lines.slice(from, to).join('\n'));
+  if (size <= 1500) return size ? [{ title, from, to, size }] : [];
+  for (let l = level; l <= 6; l++) {
+    const at = [];
+    let fence = false;
+    for (let i = from; i < to; i++) { if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence; else if (!fence && new RegExp(`^#{${l}}\\s`).test(lines[i])) at.push(i); }
+    if (!at.length || (at.length === 1 && at[0] === from)) continue;
+    const edges = [...new Set([from, ...at, to])], out = [];
+    for (let k = 0; k < edges.length - 1; k++) out.push(...pieces(lines, edges[k], edges[k + 1], l + 1, at.includes(edges[k]) ? lines[edges[k]].replace(/^#+\s*/, '').trim() : title));
+    return out;
+  }
+  const out = [];
+  for (let i = from, part = 1; i < to; part++) { let j = i, n = 0; while (j < to && (n === 0 || n + words(lines[j]) <= 1500)) n += words(lines[j++]); out.push({ title: `${title} (part ${part})`, from: i, to: j, size: n }); i = j; }
+  return out;
+}
+function invRows() {
+  if (!exists(INV)) fail(`There is no ${INV}. Create it with: foreman inventory create <files or folders>`);
+  return read(INV).split('\n').flatMap((l, at) => { const m = l.match(/^\| (\d+) \| (.*?) \| (\d+-\d+) \| (.*?) \| (\d+) \| (\w+) \| (.*?) ?\|$/); return m ? [{ at, id: +m[1], file: m[2], lines: m[3], title: m[4], size: +m[5], result: m[6], dest: m[7].trim() }] : []; });
+}
+const invLine = (r) => `| ${r.id} | ${r.file} | ${r.lines} | ${r.title} | ${r.size} | ${r.result} | ${r.dest || ''} |`;
+function invCreate(paths) {
+  if (exists(INV)) fail(`${INV} already exists. Continue with it.`);
+  if (!paths.length) fail('Name the old documents or folders: foreman inventory create <files or folders>');
+  const files = new Set(), text = /\.(md|mdx|txt|rst|adoc)$/i;
+  const add = (p) => { const st = fs.statSync(abs(p), { throwIfNoEntry: false }); if (!st) fail(`${p} does not exist.`); if (st.isDirectory()) { if (!/(^|\/)(\.git|node_modules|\.venv|venv|dist|build)$/.test(p) && p !== 'docs/archive') for (const n of fs.readdirSync(abs(p))) add(p === '.' ? n : `${p}/${n}`); } else if (text.test(p) && ![INV, 'docs/status.md'].includes(p)) files.add(p); };
+  for (const p of paths) add(slash(path.relative(ROOT, path.resolve(p))) || '.');
+  let id = 0;
+  const rows = [...files].sort().flatMap((f) => { const lines = read(f).split('\n'); return pieces(lines, 0, lines.length, 1, path.posix.basename(f)).map((x) => ({ id: ++id, file: f, lines: `${x.from + 1}-${x.to}`, title: x.title.replace(/\|/g, '/').slice(0, 90), size: x.size, result: 'Todo' })); });
+  if (!rows.length) fail('No documents were found there.');
+  fs.writeFileSync(abs(INV), `# Migration inventory\n\nEvery piece of the old docs, and where it went. Temporary: archived with them when setup is finished.\n\nMoved: now in a new doc. Covered: the new docs already said it. Outdated: no longer true or only history. Question: needs an answer.\n\n| Id | Old file | Lines | Section | Words | Result | Now in |\n| --- | --- | --- | --- | --- | --- | --- |\n${rows.map(invLine).join('\n')}\n`);
+  console.log(`${rows.length} pieces from ${files.size} files, ${rows.reduce((n, r) => n + r.size, 0).toLocaleString('en-US')} words.`);
+  const names = [...files].map((f) => path.posix.basename(f)).filter((n) => !/^(readme|claude|agents|index|license)\./i.test(n));
+  const refs = names.length ? (git(['grep', '-lF', ...names.flatMap((n) => ['-e', n]), '--', '.', ':!*.md'], { ok: true }) || '').split('\n').filter(Boolean) : [];
+  if (refs.length) console.log(`These files mention the old docs by name, so check them before moving anything: ${clip(refs, 30)}.`);
+}
+function invSet(ids, result, dest) {
+  result = RESULTS.find((x) => x.toLowerCase() === (result || '').toLowerCase());
+  if (!ids || !result) fail(`Use: foreman inventory set <ids, such as 4 or 4-9,12> ${RESULTS.join('|')} [where it is now]`);
+  const want = new Set(ids.split(',').flatMap((x) => { const [a, b] = x.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }));
+  if (['Moved', 'Covered'].includes(result)) for (const d of dest ? dest.split(',').map((x) => x.trim()) : [fail('Say which new doc it is in.')]) if (!exists(d)) fail(`${d} does not exist.`);
+  const lock = abs(`${INV}.lock`);
+  for (let i = 0; ; i++) { try { fs.mkdirSync(lock); break; } catch { if (i > 100) fail(`Another agent is updating the inventory. If not, delete ${INV}.lock.`); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } }
+  try {
+    const rows = invRows(), lines = read(INV).split('\n'), known = new Set(rows.map((r) => r.id));
+    for (const w of want) if (!known.has(w)) throw new Error(`There is no piece ${w}.`);
+    for (const r of rows) if (want.has(r.id)) lines[r.at] = invLine({ ...r, result, dest: (dest || '').replace(/\|/g, '/') });
+    fs.writeFileSync(abs(INV), lines.join('\n'));
+  } finally { fs.rmdirSync(lock); }
+  console.log(`${want.size} piece(s) set to ${result}.`);
+}
+function invCheck() {
+  const rows = invRows(), by = (x) => rows.filter((r) => r.result === x), bad = [];
+  if (by('Todo').length) bad.push(`${by('Todo').length} piece(s) not checked yet (${by('Todo').reduce((n, r) => n + r.size, 0).toLocaleString('en-US')} words). First: ${clip(by('Todo').map((r) => String(r.id)), 12)}.`);
+  if (by('Question').length) bad.push(`Waiting for an answer: ${clip(by('Question').map((r) => `${r.id} (${r.dest || r.title})`), 12)}.`);
+  for (const r of rows) if (['Moved', 'Covered'].includes(r.result)) for (const d of r.dest.split(',').map((x) => x.trim())) if (!d || !exists(d)) bad.push(`Piece ${r.id} should be in ${d || '(nowhere)'}, which does not exist.`);
+  report(bad, `All ${rows.length} pieces are accounted for: ${RESULTS.slice(1).map((x) => `${by(x).length} ${x.toLowerCase()}`).join(', ')}.`);
+}
+function invNext(limit = 12000) {
+  let n = 0;
+  const out = [];
+  for (const r of invRows().filter((x) => x.result === 'Todo')) { if (out.length && n + r.size > limit) break; n += r.size; out.push(r); }
+  console.log(out.length ? out.map((r) => `${r.id}: ${r.file} lines ${r.lines}, ${r.title} (${r.size} words)`).join('\n') : 'Nothing left to check.');
+}
+function sizes() {
+  const files = [...(exists('CLAUDE.md') ? ['CLAUDE.md'] : []), ...walk('docs').filter((p) => !p.startsWith('docs/archive/'))].map((f) => [words(read(f)), f]).sort((a, b) => b[0] - a[0]);
+  console.log(`${files.reduce((n, f) => n + f[0], 0).toLocaleString('en-US')} words in ${files.length} docs. Read every session: CLAUDE.md, ${files.find((f) => f[1] === 'CLAUDE.md')?.[0] || 0} words.\nLargest:\n${files.slice(0, 15).map(([n, f]) => `${String(n).padStart(7)}  ${f}`).join('\n')}`);
+}
+
 function summary() {
   const s = status(), r = roadmap(), h = s.handoff && handoff(s.handoff), out = [];
   if (h) out.push(`Current work: ${s.section || s.build || 'outside a plan'}. Handoff note: ${s.handoff}. State: ${h.State}.`);
@@ -504,6 +613,7 @@ function summary() {
   if (h?.State === 'In progress') out.push('That session may have been interrupted. The start skill recovers it.');
   const waiting = (r?.list || []).filter((x) => x.status === 'Waiting on client');
   if (waiting.length) out.push(`Waiting on the client: ${waiting.map((x) => x.name).join(', ')}.`);
+  if (exists('docs/migration.md')) out.push('Setting up this existing project is unfinished. The setup-existing skill continues it.');
   return out.join(' ');
 }
 function fail(msg) { console.error(msg); process.exit(1); }
@@ -552,7 +662,7 @@ try {
   else {
     ROOT = findRoot(process.cwd()) || '';
     const role = opt('role');
-    if (!cmd || cmd === 'help') console.log('foreman begin --role build|review\nforeman test -- <command>\nforeman close --role build|review\nforeman docs\nforeman plan [--final]\nforeman next\nforeman section start|set-aside|resume|accept <section>\nforeman session next [--accept-findings]\nforeman session fix\nforeman state');
+    if (!cmd || cmd === 'help') console.log('foreman begin --role build|review\nforeman test -- <command>\nforeman close --role build|review\nforeman docs\nforeman plan [--final]\nforeman next\nforeman section start|set-aside|resume|accept <section>\nforeman session next [--accept-findings]\nforeman session fix\nforeman fix start <name> \"<goal>\"\nforeman fix accept [--no-review]\nforeman inventory create|next|set|check\nforeman sizes\nforeman state');
     else if (!ROOT) fail('This project is not set up with Foreman (no docs/status.md with the foreman marker).');
     else if (['begin', 'close'].includes(cmd) && !['build', 'review'].includes(role)) fail(`Say which role: foreman ${cmd} --role build|review`);
     else if (cmd === 'begin') begin(role);
@@ -561,7 +671,18 @@ try {
     else if (cmd === 'docs') report(checkDocs(), 'The docs are connected and complete.');
     else if (cmd === 'plan') report(checkPlan({ final: rest.includes('--final') }), 'The plan is consistent.');
     else if (cmd === 'state') console.log(summary());
-    else if (cmd === 'section') {
+    else if (cmd === 'sizes') sizes();
+    else if (cmd === 'fix') {
+      if (rest[0] === 'start') fixStart(rest[1], rest.slice(2).join(' '));
+      else if (rest[0] === 'accept') fixAccept();
+      else fail('Use: foreman fix start <name> "<goal>", or foreman fix accept');
+    } else if (cmd === 'inventory') {
+      if (rest[0] === 'create') invCreate(rest.slice(1));
+      else if (rest[0] === 'set') invSet(rest[1], rest[2], rest.slice(3).join(' '));
+      else if (rest[0] === 'check') invCheck();
+      else if (rest[0] === 'next') invNext(Number(rest[1]) || undefined);
+      else fail('Use: foreman inventory create|next|set|check');
+    } else if (cmd === 'section') {
       const move = { start: sectionStart, 'set-aside': sectionAside, resume: sectionResume, accept: sectionAccept }[rest[0]];
       if (!move) fail('Use: foreman section start|set-aside|resume|accept <section>');
       move(rest[1]);

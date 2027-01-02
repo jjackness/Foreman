@@ -217,3 +217,33 @@ test('every skill and agent points to files that exist', () => {
     for (const m of t.matchAll(/foreman:([a-z-]+)/g)) assert.ok([...skills, ...agents].includes(m[1]), `${f}: foreman:${m[1]}`);
   }
 });
+
+// ---- fixes ----
+const SF = 'docs/status.md', setS = (p, o) => { for (const [k, v] of Object.entries(o)) p.edit(SF, new RegExp(`^${k}:.*$`, 'm'), `${k}: ${v}`); };
+function calm(p) { p.git('checkout', '-q', 'main'); p.edit('docs/plan/roadmap.md', '| In progress', '| Planned'); p.edit(SF, 'Section: 01-trades', 'Section: none'); p.edit(SF, `Handoff: ${LIST}`, 'Handoff: none'); p.commit(); return p; }
+test('a fix is started, reviewed, merged, and leaves no trace in the status file', () => {
+  const p = project(); has(p.run('fix', 'start', 'bad-total'), /Other work is in progress/); calm(p); const before = p.read(SF); p.write('notes.txt', 'unsaved\n');
+  has(p.run('fix', 'start', 'Bad Total'), /short name/); ok(p.run('fix', 'start', 'bad-total', 'Totals', 'add up')); assert.match(p.read(SF), /Goal: Totals add up/); assert.equal(p.git('branch', '--show-current'), 'fix/bad-total');
+  ok(p.run('begin', '--role', 'build')); p.write('src/trade.js', 'fixed\n'); ok(p.run(...passing)); setS(p, { State: 'Ready for review', Done: 'fixed', 'Next action': 'review' }); p.git('add', 'src', 'docs'); p.git('commit', '-qm', 'fix'); ok(p.run('close', '--role', 'build'));
+  has(p.run('fix', 'accept'), /has not passed a review/); ok(p.run('begin', '--role', 'review')); ok(p.run(...passing)); setS(p, { State: 'Reviewed', 'Review result': 'Problems: one', Findings: 'breaks on zero' }); p.git('commit', '-qm', 'r', '--', 'docs'); has(p.run('fix', 'accept'), /has not passed/);
+  ok(p.run('session', 'fix')); ok(p.run('begin', '--role', 'build')); p.write('src/trade.js', 'better\n'); ok(p.run(...passing)); setS(p, { State: 'Ready for review', Findings: 'none' }); p.git('add', 'src', 'docs'); p.git('commit', '-qm', 'fix2'); ok(p.run('begin', '--role', 'review')); ok(p.run(...passing)); setS(p, { State: 'Reviewed', 'Review result': 'Pass' }); p.git('add', 'docs'); p.git('commit', '-qm', 'r2');
+  ok(p.run('fix', 'accept')); assert.equal(p.git('branch', '--show-current'), 'main'); assert.equal(p.read('src/trade.js'), 'better\n'); assert.equal(p.read(SF), before); assert.equal(p.read('notes.txt'), 'unsaved\n');
+});
+test('a wording fix can skip the review, but not the checks', () => {
+  const p = calm(project()); ok(p.run('fix', 'start', 'typo')); ok(p.run('begin', '--role', 'build')); p.write('docs/features/rosters.md', '# Rosters\n\nKeeps players on their teams.\n'); setS(p, { State: 'Ready for review', Done: 'wording' }); has(p.run('fix', 'accept', '--no-review'), /Uncommitted/); p.commit(); ok(p.run('fix', 'accept', '--no-review')); ok(p.run('docs'));
+});
+// ---- existing projects ----
+test('the inventory covers every line of the old docs once, in small pieces', () => {
+  const p = calm(project()), para = `${'word '.repeat(40)}\n`;
+  const big = `intro\n\n# As built\n\n${Array.from({ length: 12 }, (_, i) => `## Step ${i + 1} | a\n\n${para.repeat(i === 3 ? 100 : 20)}\n${i === 5 ? '```\n## not a heading\n```\n' : ''}${i === 7 ? `### Sub one\n\n${para.repeat(30)}\n### Sub two\n\n${para.repeat(30)}\n` : ''}`).join('\n')}`;
+  p.write('Documentation/V2 AS BUILT.md', big); p.write('Documentation/deep/log.txt', para.repeat(90)); p.write('tools/print.js', "write('V2 AS BUILT.md');\n"); p.write('node_modules/x/readme.md', 'no\n'); p.commit();
+  const r = ok(p.run('inventory', 'create', 'Documentation')); has(r, /mention the old docs.*tools\/print\.js/); has(p.run('inventory', 'create', 'Documentation'), /already exists/);
+  const rows = p.read('docs/migration.md').split('\n').filter((l) => /^\| \d/.test(l)).map((l) => l.split(' | ')); assert.ok(rows.every((c) => +c[4] <= 1540), 'pieces are small'); assert.ok(!rows.some((c) => /not a heading/.test(c[3]))); assert.ok(rows.some((c) => c[3] === 'Sub two')); assert.ok(!rows.some((c) => /node_modules/.test(c[1])));
+  for (const f of ['Documentation/V2 AS BUILT.md', 'Documentation/deep/log.txt']) { const seen = new Set(); for (const c of rows.filter((x) => x[1] === f)) { const [a, b] = c[2].split('-').map(Number); for (let i = a; i <= b; i++) { assert.ok(!seen.has(i), `line ${i} twice`); seen.add(i); } } p.read(f).split('\n').forEach((l, i) => l.trim() && assert.ok(seen.has(i + 1), `${f} line ${i + 1} missed`)); }
+  has(p.run('inventory', 'check'), /not checked yet/); has(p.run('inventory', 'set', '1', 'Moved', 'docs/nope.md'), /does not exist/); has(p.run('inventory', 'set', '9999', 'Outdated'), /no piece 9999/); ok(p.run('inventory', 'set', '1-2,4', 'Moved', 'docs/overview.md, docs/features/rosters.md')); has(p.run('inventory', 'next'), /^3: /); ok(p.run('inventory', 'set', `1-${rows.length}`, 'outdated')); ok(p.run('inventory', 'set', '5', 'Question', 'Is this a bug?')); has(p.run('inventory', 'check'), /Waiting for an answer: 5 \(Is this a bug/); ok(p.run('inventory', 'set', '5', 'Covered', 'docs/overview.md')); has(ok(p.run('inventory', 'check')), /All \d+ pieces are accounted for/);
+  ok(p.run('docs')); has(p.run('state'), /setup-existing/); has(ok(p.run('sizes')), /words in \d+ docs/);
+});
+test('several agents can update the inventory at the same moment', async () => {
+  const p = calm(project()); p.write('old/a.md', Array.from({ length: 24 }, (_, i) => `# S${i}\n\n${'w '.repeat(900)}\n`).join('\n')); p.commit(); ok(p.run('inventory', 'create', 'old'));
+  const { spawn } = await import('node:child_process'); const codes = await Promise.all(Array.from({ length: 24 }, (_, i) => new Promise((done) => spawn(process.execPath, [SCRIPT, 'inventory', 'set', String(i + 1), 'Outdated'], { cwd: p.dir }).on('close', done)))); assert.ok(codes.every((c) => c === 0), codes.join()); ok(p.run('inventory', 'check'));
+});

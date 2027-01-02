@@ -38,7 +38,7 @@ While a brainstorm is under way, its working notes are in `docs/plan/brainstorm.
 
 ## Handoff note
 
-One note carries work from agent to agent. For planned work it is the `## Handoff` part of the section's `checklist.md`. For other work it is a `## Handoff` part in `docs/status.md`, with the same fields and `Handoff: below` above it; when that work is accepted, remove it and set `Handoff: none`. It is replaced each session, never added to.
+One note carries work from agent to agent. For planned work it is the `## Handoff` part of the section's `checklist.md`. For a small fix it is a `## Handoff` part in `docs/status.md`, which `foreman fix start` adds and `foreman fix accept` removes. It is replaced each session, never added to.
 
 | State | Set by | Who acts next |
 | --- | --- | --- |
@@ -63,6 +63,8 @@ The roadmap names the main line, usually `main`.
 - The project manager moves work with `foreman section start`, `set-aside`, `resume` and `accept`, and `foreman session next` and `fix`. These keep the roadmap, `status.md`, handoff note and branches in step. Do not do these moves by hand.
 - **Set aside:** the section's plan folder is copied to the main line so its question stays visible. Its code stays on the branch.
 - **Accepted:** the branch is merged into the main line and the merge commit is recorded in the roadmap.
+- **Small fixes** are made on `fix/<name>` with `foreman fix start` and `accept`, when no section is in progress.
+- Pushing to a remote may put changes live. Never push without the client's approval.
 - The whole `plan/` folder moves to `docs/archive/` when the build is signed off, not section by section.
 
 ## Sessions

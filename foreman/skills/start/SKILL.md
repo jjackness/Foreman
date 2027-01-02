@@ -27,6 +27,6 @@ argument-hint: "[build | review]"
 
 ## When there is no handoff note
 
-If the client described a small, clear task, write a `## Handoff` part in `docs/status.md`, copying the fields from `${CLAUDE_PLUGIN_ROOT}/shared/templates/checklist.md` with `Branch: none` and `State: Ready to build`. Set `Handoff: below`, then continue from step 2.
-
-If it needs decisions about what to build, say that it should be brainstormed first.
+- Something is broken, or a small and clear change is wanted: use the `foreman:fix` skill.
+- It needs decisions about what it should be: say that it should be brainstormed with `/foreman:brainstorm`.
+- A plan is waiting to be built: say to run `/foreman:project-manager`.

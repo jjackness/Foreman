@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Templates are in `${CLAUDE_PLUGIN_ROOT}/shared/templates/`. `foreman` means `node "${CLAUDE_PLUGIN_ROOT}/scripts/foreman.mjs"`. The client may have no technical background, so keep everything you say plain and short.
 
-1. **Check the folder.** If `docs/status.md` already has a `foreman` marker, the project is set up: say so, report `foreman state`, and stop. If the folder holds code or documents, stop and explain that this skill is for new projects. Do not move or change what is there.
+1. **Check the folder.** If `docs/status.md` already has a `foreman` marker, the project is set up: say so, report `foreman state`, and stop. If the folder holds code or documents, stop, and say to run `/foreman:setup-existing` instead. Do not move or change what is there.
 2. **Check the tools.** Node 18 or newer and git must be installed. If one is missing, explain what it is for and where to get it (nodejs.org, git-scm.com), and stop.
 3. **Check the location.** If the folder is inside OneDrive, Dropbox, iCloud or similar, say that syncing can occasionally interfere with the project's history, and recommend a normal folder such as one directly under their user folder. Continue if they prefer to stay.
 4. **Ask two things,** in one message:

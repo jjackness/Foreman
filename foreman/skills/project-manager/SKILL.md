@@ -74,7 +74,7 @@ If accepted work turns out to be the wrong approach, find the earliest affected 
 
 ## When a section is complete
 
-1. Run `foreman docs` and `foreman plan`, and fix what they list.
+1. Launch the `foreman:keeper` agent with "Upkeep after section <name>, accepted in <commit>." Wait for it, and deal with any suspected bug it reports.
 2. Send a short report in the format of `${CLAUDE_PLUGIN_ROOT}/shared/templates/section-report.md`. Questions and new ideas always reach the client, each with a recommendation.
 3. Continue with the next section without waiting for a reply, unless the stopping point is reached or something needs them.
 
